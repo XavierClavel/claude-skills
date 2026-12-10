@@ -27,22 +27,30 @@ python3 scripts/extract.py --days 30 --score          # period score, best and w
 python3 scripts/extract.py --days 30 --correlate      # where extra context actually pays
 python3 scripts/extract.py --days 30 --friction-only  # the prompts worth rewriting
 python3 scripts/extract.py --days 30 --shortcuts      # clean prompts that searched for what you knew
+python3 scripts/extract.py --days 30 --taught         # standing rules you taught ("remember this")
 python3 scripts/extract.py --days 60 --timeline       # one row of numbers per week
 ```
 
 The report opens with **what you're doing better since tracking started**: a table of the numbers
 whose move on the first weeks tracked clears 2.5 standard errors, and only those. It closes with
-a table of **suggestions**, one per leak, the first being the one change to make this week.
+a table of **suggestions**, one per leak, the first being the one change to make this week. Each
+says where its fix belongs: in the **prompt**, for what only that task needed, or in **memory**,
+for a preference that holds in every session, where one "remember this" beats retyping it.
+
+Teaching a rule is credited, not charged. The review lists the rules you taught and checks for
+**repeats**: a correction of a rule the agent already had, from an earlier review or a dated
+memory line. A repeat is the memory failing, not your prompt, and its suggestion names the memory
+line to fix.
 
 Every review also updates a private **Prompting Evolution** dashboard, a claude.ai artifact made
 from the Dashboard type and written to be shared. It charts the weekly score, the share of clean
-prompts and what cost a round trip, then carries the same two tables, what is measurably better
-since tracking started and the next suggestions, and whether each review's change took on the
-weeks after it. Claude Code deletes transcripts after 30 days by default, so the history is kept
+prompts and what cost a round trip, then carries the same tables, what is measurably better
+since tracking started, the next suggestions and the rules taught with whether each held, and
+whether each review's change took on the weeks after it. Claude Code deletes transcripts after 30 days by default, so the history is kept
 twice, on the dashboard and in `~/.claude/prompt-review/`. `scripts/timeline.py` merges both
 with the weeks still on disk and keeps each week's fullest copy. Run a review at least every
 three weeks: a week is only captured whole while all its transcripts are on disk. The dashboard
-holds weekly numbers and each review's change, suggestions and verdicts, never prompt text. The
+holds weekly numbers and each review's change, suggestions, rules and verdicts, never prompt text. The
 page source is `assets/dashboard.html`.
 
 Each review asks for one change, and it stays the one change across reviews until its tracked

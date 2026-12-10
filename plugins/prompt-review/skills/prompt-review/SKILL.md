@@ -22,13 +22,14 @@ python3 scripts/extract.py --days 14 --stats           # 1b. aggregate rates
 python3 scripts/extract.py --days 30 --correlate       # 2. where context actually pays
 python3 scripts/extract.py --days 30 --friction-only   # 3. the prompts to rewrite
 python3 scripts/extract.py --days 30 --shortcuts --top 10  # 4. searches a prompt could have cut short
+python3 scripts/extract.py --days 30 --taught          # 5. rules taught, to credit and check for repeats
 python3 scripts/extract.py --days 14 --limit 50        # full slice, only if surveying
 python3 scripts/extract.py --days 30 --project myrepo  # one repo
 python3 scripts/extract.py --days 60 --timeline        # one JSON row per week
 python3 scripts/extract.py --last-week --score         # the last complete week, Monday to Sunday UTC
 ```
 
-**Run 1, 2, 3 and 4 in that order, every time.** They are cheap and they set up the whole report;
+**Run 1 to 5 in that order, every time.** They are cheap and they set up the whole report;
 skipping them produces generic advice. `--top N` widens the best/worst lists. Use a 30-day window for
 `--correlate` so the length buckets have usable n. Never print more than ~50 records.
 
@@ -39,6 +40,7 @@ Each record carries `prompt` and an `outcome`:
 | `turns_before_clarification` | **Use this, not the bare flag.** `<=5` indicts the prompt; `>20` means something emerged later and the prompt is innocent |
 | `asked_clarifying_question` | A question was asked *somewhere* in the window — too coarse alone |
 | `next_looks_like_correction` | Regex hint only. **Read `next_prompt` yourself** and judge |
+| `next_teaches_a_rule` | The next prompt sets a standing rule: "remember this", "from now on", a sentence opening on always or never. Not charged: see "Rules taught" |
 | `interrupted_by_user` | The prompt let the agent run the wrong way |
 | `ended_on_a_question` | The agent handed work back instead of finishing |
 | `next_is_go_ahead` | The next prompt only lets it carry on (`yes`, `go`, `open pr`). After `ended_on_a_question`, the prompt could have granted that up front |
@@ -92,6 +94,9 @@ The properties that make it defensible, and you should say so when reporting it:
 - A correction is sometimes the *agent's* fault — `"you are wrong, the orders table exists"`
   scores the prompt down for the agent's error. Read every bottom entry and say which ones
   are not the user's fault.
+- A rule taught right after the agent broke it is not charged. Its fix is in memory, not in the
+  prompt, and the stored weeks can't be recounted: charging it would make every week still on
+  disk look worse than the stored weeks before them.
 - Corrections are detected by regex, so the friction rate is a floor. `scripts/test_detector.py`
   pins the known cases; **run it after touching `CORRECTION` or `NOT_CORRECTION`.**
 
@@ -112,6 +117,14 @@ turns with no repair. That is the only definition that matters.
   is the agent being wrong, not the prompt being unclear. Say so — crediting the user is as
   important as coaching them, and a tool that blames them for every correction gets ignored.
 - Weigh a repeated small leak over a spectacular one-off. Habits are what change.
+- **Say where each leak's fix belongs.** It decides what the rewrite and the suggestion look like:
+  - **Prompt**: what only this task needed: the target, the scope, the finish line.
+  - **Memory**: a standing preference that holds in every session: a repo's git rules, a format,
+    a unit, a default. Typing it into every prompt is the wrong fix. The fix is the correction
+    plus "remember this", typed once. Something located again in several sessions belongs here
+    too, in that repo's CLAUDE.md.
+  - **Not theirs**: the agent's error, or a repeat of a rule memory already held (see "Rules
+    taught"). Say so.
 
 Score each reviewed prompt **1-5** and always attach the evidence: *"3/5 — I asked which of
 the 5 modules; `:api-module:` would have saved a turn."*
@@ -169,6 +182,33 @@ fix belongs in that repo's CLAUDE.md, not in every prompt: say which repo and wh
 Shortcuts never touch the score or the dashboard. They are a judgment, and the dashboard
 only charts what the transcripts measure.
 
+## Rules taught and broken again
+
+Teaching the agent a standing rule is the cheapest fix for a leak that recurs: one prompt, once,
+instead of the same words in every prompt after it. `--taught` lists the prompts whose next prompt
+taught one, and `next_prompt` holds the rule. Those round trips are not charged.
+
+`--taught` is a floor, like the correction regex: it sees only typed prompts with those words. A
+rule stated otherwise ("i am on paris timezone, when you give time don't give utc"), or given
+outside a typed prompt, still counts: find it among the corrections and in the memory lines dated
+inside the window.
+
+- **Credit every rule taught**, quoted. It is the habit that removes a leak for good.
+- **Check for repeats.** A repeat is a correction, or the same rule taught again, after the agent
+  already had the rule. For each correction (`--friction-only`) and each rule taught (`--taught`),
+  look for its rule in `rules taught so far`, which `timeline.py` prints in step 3 of the
+  dashboard section, and in memory: `~/.claude/CLAUDE.md` and the files it imports with `@`, the
+  CLAUDE.md of the repos in the window, and `~/.claude/projects/*/memory/`. Grep for its key words
+  rather than reading every file. It is a repeat only when the rule is dated before it: a `rules
+  taught so far` row, a date on the memory line, or an earlier `--taught` record. A rule you can't
+  date before it is not a repeat.
+- **A repeat is not the user's fault.** The memory failed. Say so in "Best and worst", and give it
+  a Memory suggestion that names the file and what the line lacks: it is buried, it is worded for
+  another repo, or another line contradicts it.
+
+The review records each rule in `rules` (step 4 of the dashboard section): the rules taught in the
+window, and the older ones broken again in it. The dashboard keeps them all and shows which held.
+
 ## Rewrites — the centre of the report
 
 The rewrite is what teaches. A score tells them a prompt was weak; the rewrite shows them
@@ -197,6 +237,8 @@ Rules that keep rewrites usable:
   friction). Those teach efficiency rather than repair, and they show the review is not
   only fault-finding.
 - **Never invent a prompt.** Every "before" is a verbatim string from the data.
+- **A Memory leak's rewrite is the correction made a rule**, not a longer opener: the correction
+  they sent, plus "remember this". **Prevents:** the same correction in the next session.
 
 ## Report
 
@@ -226,26 +268,33 @@ Keep it short and specific to their actual text. Structure:
    that is the change working.
 3. **What's working** — the prompt shapes that consistently land, quoted. People need to know
    what to keep, not only what to fix.
-4. **Cold vs warm** — both curves from `--correlate`, and what it means for their openers.
-5. **Top 3 leaks, ranked by how often they cost a turn.** Each one: the pattern, two or three
-   real quoted prompts, and the cost in turns. Shortcuts compete for a place like any leak.
-6. **Best and worst, scored** — their top prompts with the work each delivered, and every
+4. **Rules taught** — every rule taught in the window, quoted, then each repeat: the rule, the
+   day it was taught, the day it was broken again, and what its memory line lacks. One line when
+   there are none.
+5. **Cold vs warm** — both curves from `--correlate`, and what it means for their openers.
+6. **Top 3 leaks, ranked by how often they cost a turn.** Each one: the pattern, two or three
+   real quoted prompts, the cost in turns, and where its fix belongs. Shortcuts compete for a
+   place like any leak.
+7. **Best and worst, scored** — their top prompts with the work each delivered, and every
    bottom entry with its score, the evidence, and which ones are not their fault.
-7. **Rewrites** — 5-8 before/after pairs in the format above. This is the section they will
+8. **Rewrites** — 5-8 before/after pairs in the format above. This is the section they will
    actually reread; give it the most room.
-8. **Suggestions** — a table with one row per leak, ranked by frequency × cost. The first row
+9. **Suggestions** — a table with one row per leak, ranked by frequency × cost. The first row
    is the one change for this week. Mark it, and keep it to one:
 
-   | Suggestion | Fixes | Cost in the last 30 days | Tracked by |
-   |---|---|---|---|
-   | **This week:** end feature openers with `, open pr` | Finish line sent as a second prompt | 55 bare go-aheads | Bare go-aheads |
-   | Name the example to copy: `like in the other admin app` | Searching for what you knew | 86 calls on one prompt | (judged, not tracked) |
+   | Suggestion | Fixes | Cost in the last 30 days | Fix in | Tracked by |
+   |---|---|---|---|---|
+   | **This week:** end feature openers with `, open pr` | Finish line sent as a second prompt | 55 bare go-aheads | Prompt | Bare go-aheads |
+   | Name the example to copy: `like in the other admin app` | Searching for what you knew | 86 calls on one prompt | Prompt | (judged, not tracked) |
+   | After a correction you would give in any session, add `remember this` | Standing rule re-sent | 3 corrections | Memory | (judged, not tracked) |
 
-   Write each suggestion as something they would type or do, in their voice. "Tracked by"
+   Write each suggestion as something they would type or do, in their voice. "Fix in" says
+   where the leak's fix belongs. This week's change is always a Prompt row: a Memory fix is
+   made once, so there is nothing to practise or track. "Tracked by"
    names the dashboard number from step 4's `metric` list, or says the leak is judged and not
    tracked. These rows go onto the dashboard as its "Next suggestions" (step 4), so they must
    read without the rest of the report.
-9. **The dashboard link**, last, in one line.
+10. **The dashboard link**, last, in one line.
 
 Quote real prompts throughout — generic advice about prompt engineering is worthless here and
 they can read it anywhere. The value is that these are their own words.
@@ -255,7 +304,7 @@ they can read it anywhere. The value is that these are their own words.
 Every review updates one Dashboard artifact titled **Prompting Evolution**, made for the user to
 share. It shows the weekly score and share of clean prompts, what cost a round trip and cold vs
 warm, then what is measurably better since tracking started, the latest review's suggestions,
-and whether each review's change took. Its wording speaks of "the author", not "you",
+the rules taught and whether they held, and whether each review's change took. Its wording speaks of "the author", not "you",
 because the person reading it may not be the user. It is also the skill's memory. Claude Code deletes transcripts
 after `cleanupPeriodDays` (30 by default), so the stored weeks are the only record of anything
 older. They are kept twice, on the dashboard and in `~/.claude/prompt-review/`.
@@ -276,8 +325,9 @@ that has the tools.
 
 **Before the report:**
 
-1. **Find it.** `Artifact` `list` with `type: "Dashboard"`, then pick the row marked `(mine)`
-   and titled `Prompting Evolution`. Rows shared by others can carry the same title, so never
+1. **Find it.** `Artifact` `list` with `limit: 200`, then pick the row marked `(mine)` and
+   titled `Prompting Evolution`. Don't pass a `type`: the listing shows the dashboard as a Data
+   artifact, and `type: "Dashboard"` finds nothing. Rows shared by others can carry the same title, so never
    take one of those. If there are several of yours, take the first listed and say so. If there
    is none, this is the first run: see "First run" below.
 2. **Load its memory.** `ArtifactData` `list` on collection `datasets`. Keep the `version` of
@@ -306,6 +356,9 @@ that has the tools.
    review tracked are tagged. This is the only source for "What you're doing better", in the
    report and on the dashboard.
 
+   It ends with `rules taught so far`: every rule the reviews recorded, the day it was first
+   taught, and the days it was broken again. Check repeats against it (see "Rules taught").
+
 **After the report:**
 
 4. **Record the review** in `<run>/review.json`. On `change: hold`, leave `change` and `metric`
@@ -316,9 +369,19 @@ that has the tools.
     "metric": "<the weekly number that will show whether it took>",
     "suggestions": [
       {"text": "<this week's change, as the suggestions table put it>", "fixes": "<the leak, a short name>",
-       "cost": "<its cost in the window, e.g. 55 bare go-aheads>", "metric": "<its number, or null>"},
-      {"text": "<the next suggestion>", "fixes": "<its leak>", "cost": "<…>", "metric": null}]}
+       "cost": "<its cost in the window, e.g. 55 bare go-aheads>", "metric": "<its number, or null>",
+       "fix_in": "prompt"},
+      {"text": "<the next suggestion>", "fixes": "<its leak>", "cost": "<…>", "metric": null,
+       "fix_in": "<prompt or memory>"}],
+    "rules": [
+      {"rule": "<the rule in a few words>", "taught": "<YYYY-MM-DD>", "broken": ["<YYYY-MM-DD>"]}]}
    ~~~
+
+   `rules` lists the rules taught in the window, each with the day it was taught, and the older
+   rules broken again in the window, each with the day it was first taught. `broken` holds the
+   days in the window it was broken again, empty when it held. The dashboard gathers rules from
+   every review by their wording, so reuse the wording of `rules taught so far` for a rule it
+   already holds. Write a rule as the habit, never as the prompt that taught it.
 
    `suggestions` is the report's suggestions table, row for row and in its order, this week's
    change first. The dashboard shows it as plain text: no markdown, and words to type go in
@@ -366,11 +429,11 @@ that has the tools.
    `if_version`:
    - `dash/meta`: `{"title": "Prompting Evolution"}`
    - `datasets/weeks`: `{"title": "Weekly prompting numbers", "description": "One row per week of Claude Code prompts: score, friction and its parts, bare go-aheads. Computed by the prompt-review skill from local transcripts; weeks whose transcripts are gone are kept from earlier runs.", "source": …, "updated": …}`
-   - `datasets/reviews`: `{"title": "Prompt reviews", "description": "One row per prompt review: the score that day, the one change it asked for and whether it took, its suggestions, and what is measurably better since tracking started.", "source": …, "updated": …}`
+   - `datasets/reviews`: `{"title": "Prompt reviews", "description": "One row per prompt review: the score that day, the one change it asked for and whether it took, its suggestions, the rules taught, and what is measurably better since tracking started.", "source": …, "updated": …}`
    - `files/index.html` with `file_path` `<run>/out/page.json`
 5. Check it as in step 9, then tell the user once that the dashboard is private until they share
    it, and that anyone they share it with can read its two files. The files hold weekly numbers
-   and each review's change, suggestions and verdicts, never their prompts.
+   and each review's change, suggestions, rules and verdicts, never their prompts.
 
 **The one change holds** until it is judged. A review's change stays the one change for the
 reviews after it until its number moves past the bar either way, or four complete weeks pass
@@ -430,13 +493,14 @@ command line is not a typed prompt, so it never grades itself. Allow it `Skill`,
   share against the weeks before, the one change and where it stands, and the report's path
   and the dashboard link.
 
-**The data.** Steps 1, 1b, 3 and 4 of "Get the data" with `--last-week` in place of `--days`:
+**The data.** Steps 1, 1b, 3, 4 and 5 of "Get the data" with `--last-week` in place of `--days`:
 
 ```bash
 python3 <skill>/scripts/extract.py --last-week --score
 python3 <skill>/scripts/extract.py --last-week --stats
 python3 <skill>/scripts/extract.py --last-week --friction-only
 python3 <skill>/scripts/extract.py --last-week --shortcuts --top 10
+python3 <skill>/scripts/extract.py --last-week --taught
 ```
 
 **The length check, only when a change is picked.** Run step 3 of "The evolution dashboard"
@@ -464,21 +528,22 @@ week.
    have passed and its number so far, or the verdict that rotated it.
 3. **What you're doing better since tracking started** — as in a full report.
 4. **What worked** — two or three prompt shapes from the week that landed, quoted.
-5. **What didn't** — up to three leaks from the week, each with its quoted prompts and its cost.
-   When a leak is also among the last review's suggestions, say so: that is a habit, not a
-   bad week.
-6. **Cold vs warm, over 30 days** — only on `change: rotate` or `change: new`. Both curves with
+5. **Rules taught** — as in a full report, over the week.
+6. **What didn't** — up to three leaks from the week, each with its quoted prompts, its cost and
+   where its fix belongs. When a leak is also among the last review's suggestions, say so: that
+   is a habit, not a bad week.
+7. **Cold vs warm, over 30 days** — only on `change: rotate` or `change: new`. Both curves with
    their n's, read as in a full report ("Cold vs warm"), and what they mean for the openers.
    Say which buckets are too small to lean on.
-7. **Rewrites** — 3 to 5, from the week's prompts only, in the full format.
-8. **Suggestions** — the table, its first row the held change or, on `rotate` or `new`, the
+8. **Rewrites** — 3 to 5, from the week's prompts only, in the full format.
+9. **Suggestions** — the table, its first row the held change or, on `rotate` or `new`, the
    new one. When it comes from the length check, its cost is over the 30 days: say so.
-9. **The dashboard link**, last, in one line.
+10. **The dashboard link**, last, in one line.
 
 ## Notes
 
 - Prompts are the user's own and are read on this machine. The dashboard receives weekly
-  numbers and each review's change, suggestions and verdicts, never prompt text.
+  numbers and each review's change, suggestions, rules and verdicts, never prompt text.
 - `--min-turns 1` is the default and drops in-flight prompts from live sessions; pass `--min-turns 0` to see them.
 - Pasted blocks are collapsed to `[pasted N chars]`. Pasting an error or a stack trace is *good*
   prompting — count it in their favour, never as noise.

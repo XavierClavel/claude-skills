@@ -15,7 +15,6 @@ from glob import glob
 
 PROJECTS = os.path.expanduser("~/.claude/projects")
 
-# A next prompt matching this is probably the user repairing the previous one.
 # A next prompt matching this is the user repairing the previous one. Deliberately narrow:
 # a bare "wrong" anywhere matched bug reports about the product, not corrections of the agent.
 CORRECTION = re.compile(
@@ -37,6 +36,13 @@ NOT_CORRECTION = re.compile(
     r"|^\s*(no|nope)\b[^.!?\n]{0,80}\?\s*$",
     re.I,
 )
+# A next prompt that sets a standing rule ("remember this", "from now on", a sentence opening on
+# always/never) tells the agent how to behave every time, usually right after the agent broke a
+# rule it hadn't been told. Its fix is in memory, not in the prompt, so it is credited and checked
+# for repeats rather than charged as a correction.
+TAUGHT = re.compile(r"\bremember\b|\bfrom\s+now\s+on\b|(?:^|[.;!]\s+)(?:always|never)\s+(?!mind\b)\w", re.I)
+# A question about remembering teaches nothing.
+NOT_TAUGHT = re.compile(r"\bdo\s+you\s+remember\b|\bdon'?t\s+remember\b|\bremember\s+when\b|\?\s*$", re.I)
 INTERRUPT = re.compile(r"\[Request interrupted by user")
 # A reply that only lets the agent carry on. After a window that ended on a question, it means
 # the agent stopped to ask for something the prompt could have granted up front.
@@ -98,6 +104,17 @@ def clean(raw):
     t = LOCAL_STDOUT.sub("", t)
     t = PASTED.sub(lambda m: f"[pasted {len(m.group(0))} chars]", t)
     return t.strip()
+
+
+def teaches(text):
+    """The prompt sets a standing rule for the agent."""
+    return bool(TAUGHT.search(text) and not NOT_TAUGHT.search(text))
+
+
+def corrects(text):
+    """The prompt repairs the window before it."""
+    head = text[:200]
+    return bool(CORRECTION.search(head) and not NOT_CORRECTION.search(head))
 
 
 def score(outcome):
@@ -341,9 +358,8 @@ def extract(path, max_chars):
                     "ended_on_a_question": last_assistant_text.rstrip().endswith("?"),
                     "seconds_to_next_prompt": int((t1 - t0).total_seconds()) if t0 and t1 else None,
                     "next_prompt": nxt[:300],
-                    "next_looks_like_correction": bool(
-                        nxt and CORRECTION.search(nxt[:200]) and not NOT_CORRECTION.search(nxt[:200])
-                    ),
+                    "next_looks_like_correction": corrects(nxt),
+                    "next_teaches_a_rule": teaches(nxt),
                     "next_is_go_ahead": bool(nxt and GO_AHEAD.match(nxt)),
                     # Only for prompts that led to an edit: the work spent finding where and how.
                     "calls_before_edit": before_edit,
@@ -467,6 +483,8 @@ def main():
     ap.add_argument("--min-turns", type=int, default=1,
                     help="skip prompts with fewer assistant turns; 0 keeps in-flight ones (default 1)")
     ap.add_argument("--friction-only", action="store_true", help="only prompts that caused friction")
+    ap.add_argument("--taught", action="store_true",
+                    help="only prompts whose next prompt taught a standing rule, to credit and to check for repeats")
     ap.add_argument("--skip-slash", action="store_true", help="drop bare slash-command invocations")
     ap.add_argument("--stats", action="store_true", help="print aggregate counts instead of prompts")
     ap.add_argument("--score", action="store_true",
@@ -633,6 +651,8 @@ def main():
 
     if args.friction_only:
         records = [r for r in records if friction(r)]
+    if args.taught:
+        records = [r for r in records if r["outcome"]["next_teaches_a_rule"]]
 
     # Keep the most recent slice; recent habits are the ones worth changing.
     for r in records[-args.limit :]:
