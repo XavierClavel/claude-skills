@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Regression cases for the correction and go-ahead detectors. Run after touching CORRECTION,
-NOT_CORRECTION or GO_AHEAD.
+"""Regression cases for the correction, rule and go-ahead detectors. Run after touching CORRECTION,
+NOT_CORRECTION, TAUGHT, NOT_TAUGHT or GO_AHEAD.
 
 Every case here is a real `next_prompt` from the transcripts.
 """
@@ -32,6 +32,26 @@ CASES = [
     ("should not be deleted from the api but from our db", True),
 ]
 
+# A prompt that sets a standing rule for the agent, against prompts that only mention one.
+TAUGHT_CASES = [
+    ("no need to amend on this repo, squash merge is now unabled. remember to always push separate commits"
+     " for fixes on this repo, no amend", True),
+    ("all backend-picta-api prs you open must be opened as draft, remember this and fix the new ones", True),
+    ("remember this: for sql query, you need to indicate the schema name before table name. ex: app.orders,"
+     " not orders", True),
+    ("when you write non select sql queries, always add a returning clause, with the relevant fields, or even *."
+     " remember this", True),
+    ("never use gray on charts; replace by white for \"neutral\" options", True),
+    ("always reply when addressing pr comments, unless told otherwise", True),
+    ("don't amend, push a commit on top. never amend on backend-picta-api unless told explicitely", True),
+    ("prompt-review skill: any idea of how i could improve it ? for example should asking you to remember stuff"
+     " to limit friction count ?", False),
+    ("i have never used vercel, how does it work ? is it free ?", False),
+    ("fix the ci, two checks never run on prs", False),
+    ("did image classifier work at some point in the past ? was it always broken ?", False),
+    ("spine size should always be actual spine size", False),
+]
+
 # A bare go-ahead grants nothing new; one that adds a condition or a choice is real input.
 GO_AHEAD_CASES = [
     ("open pr", True),
@@ -51,16 +71,21 @@ GO_AHEAD_CASES = [
 def main():
     bad = 0
     for text, want in CASES:
-        got = bool(m.CORRECTION.search(text) and not m.NOT_CORRECTION.search(text))
+        got = m.corrects(text)
         if got != want:
             bad += 1
             print(f"FAIL correction want={want} got={got}: {text[:70]!r}")
+    for text, want in TAUGHT_CASES:
+        got = m.teaches(text)
+        if got != want:
+            bad += 1
+            print(f"FAIL rule want={want} got={got}: {text[:70]!r}")
     for text, want in GO_AHEAD_CASES:
         got = bool(m.GO_AHEAD.match(text))
         if got != want:
             bad += 1
             print(f"FAIL go-ahead want={want} got={got}: {text[:70]!r}")
-    total = len(CASES) + len(GO_AHEAD_CASES)
+    total = len(CASES) + len(TAUGHT_CASES) + len(GO_AHEAD_CASES)
     print(f"{total - bad}/{total} passed")
     return 1 if bad else 0
 

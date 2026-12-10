@@ -1,5 +1,5 @@
 <meta name="dash-one-writer">
-<meta name="prompt-review-page" content="5">
+<meta name="prompt-review-page" content="6">
 <style>
   .pr { display: grid; gap: var(--cds-gap-xl); font-family: var(--font-anthropic-sans); }
   .pr-head { display: grid; gap: var(--cds-gap-xs); }
@@ -170,9 +170,25 @@
           <th data-field="text">Suggestion</th>
           <th data-field="fixes" class="pr-hide-narrow">Fixes</th>
           <th data-field="cost">Cost</th>
+          <th data-field="fix_in">Fix in</th>
           <th data-field="tracked" class="pr-hide-narrow">Tracked by</th>
         </tr></thead>
         <tbody data-draw="suggestion-rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="pr-card" id="rules">
+    <h2>Rules taught</h2>
+    <p class="pr-note">Standing rules the author taught the agent, and the days the agent broke one again. Judged at each review.</p>
+    <div class="pr-tablebox">
+      <table class="pr-table" data-source="rules" data-row-key="rule">
+        <thead><tr>
+          <th data-field="rule">Rule</th>
+          <th data-field="taught">Taught</th>
+          <th data-field="broken">Broken again</th>
+        </tr></thead>
+        <tbody data-draw="rule-rows"></tbody>
       </table>
     </div>
   </section>
@@ -216,7 +232,7 @@
     </div>
   </section>
 
-  <p class="pr-foot">Built by the prompt-review skill from Claude Code transcripts, read on the author's machine. It holds weekly numbers and each review's change and suggestions, never the text of a prompt. Claude Code deletes old transcripts (after 30 days by default), so the dashboard keeps every week it has seen, and each review adds the weeks since the last one.</p>
+  <p class="pr-foot">Built by the prompt-review skill from Claude Code transcripts, read on the author's machine. It holds weekly numbers and each review's change, suggestions and rules, never the text of a prompt. Claude Code deletes old transcripts (after 30 days by default), so the dashboard keeps every week it has seen, and each review adds the weeks since the last one.</p>
 </div>
 
 <script>
@@ -308,9 +324,33 @@
       if (!Array.isArray(list)) return [];
       return list.map((s, i) => ({
         rank: i + 1, when: i === 0 ? 'This week' : 'Next', text: s.text, fixes: s.fixes, cost: s.cost || null,
+        fix_in: s.fix_in === 'memory' ? 'Memory' : s.fix_in === 'prompt' ? 'Prompt' : null,
         tracked: s.metric ? labels[s.metric] || s.metric : 'Judged, not tracked',
         date: String(latest.date).slice(0, 10), days: latest.days,
       }));
+    },
+  });
+
+  dash.calc('rules', {
+    title: 'Rules taught',
+    description: 'Every standing rule a review found taught, the day it was taught, and the days the agent broke it again, gathered from all reviews by the rule’s wording.',
+    inputs: ['reviews'],
+    fn: (reviews) => {
+      const parsed = (v) => { if (typeof v !== 'string') return v ?? null; try { return JSON.parse(v); } catch (e) { return null; } };
+      const byRule = new Map();
+      reviews.forEach((r) => (parsed(r.rules) || []).forEach((x) => {
+        const key = String(x.rule).trim().toLowerCase();
+        const seen = byRule.get(key);
+        const broken = new Set([...(seen ? seen.broken : []), ...(x.broken || [])]);
+        byRule.set(key, {
+          rule: seen ? seen.rule : x.rule,
+          taught: seen && seen.taught < x.taught ? seen.taught : x.taught,
+          broken: [...broken].sort(),
+        });
+      }));
+      return [...byRule.values()]
+        .map((x) => ({ rule: x.rule, taught: x.taught, broken: x.broken.join(','), times: x.broken.length }))
+        .sort((a, b) => (a.taught < b.taught ? 1 : -1));
     },
   });
 
@@ -487,7 +527,23 @@
       const tr = tbody.insertRow();
       tr.dataset.key = String(r.rank);
       if (Number(r.rank) === 1) tr.className = 'is-now';
-      cellsOf(tr, [[r.when, 'pr-when'], [r.text, 'pr-change'], [r.fixes, 'pr-hide-narrow'], [r.cost || '—', ''], [r.tracked, 'pr-hide-narrow']]);
+      cellsOf(tr, [[r.when, 'pr-when'], [r.text, 'pr-change'], [r.fixes, 'pr-hide-narrow'], [r.cost || '—', ''], [r.fix_in || '—', ''], [r.tracked, 'pr-hide-narrow']]);
+    });
+  });
+
+  dash.draw('rule-rows', (tbody) => {
+    tbody.replaceChildren();
+    const g = dash.data('rules');
+    if (g.status !== 'ok') return;
+    g.data.forEach((r) => {
+      const tr = tbody.insertRow();
+      tr.dataset.key = r.rule;
+      const broken = String(r.broken || '').split(',').filter(Boolean);
+      cellsOf(tr, [
+        [r.rule, 'pr-change'],
+        [day(parse(r.taught)), 'pr-when'],
+        [broken.length ? broken.map((d) => day(parse(d))).join(', ') : 'Held', broken.length ? 'is-bad' : 'is-good'],
+      ]);
     });
   });
 

@@ -25,6 +25,8 @@ PAGE_VERSION = re.compile(r'<meta name="prompt-review-page" content="(\d+)"')
 METRICS = ("score", "clean_share", "friction_rate", "clarify_rate", "interrupt_rate",
            "correction_rate", "handback_rate", "go_ahead_rate")
 RECENT = 4   # complete weeks behind every "then" and "now"
+FIX_IN = ("prompt", "memory")   # where a suggestion's fix goes: what the user types, or what the agent keeps
+DAY = re.compile(r"\d{4}-\d{2}-\d{2}$")
 
 
 def read_rows(path):
@@ -246,6 +248,26 @@ def print_followup(review):
         print(f", {show(m, f['now'])} in the {f['weeks']} since ({f['z']:+.1f} SE): {f['verdict']}")
 
 
+def rules_so_far(reviews):
+    """Every rule the reviews found taught, gathered by its wording as the dashboard shows them:
+    the first day it was taught and every day it was broken again."""
+    rules = {}
+    for r in reviews:
+        for x in r.get("rules") or []:
+            seen = rules.setdefault(x["rule"].strip().lower(), {"rule": x["rule"], "taught": x["taught"], "broken": set()})
+            seen["taught"] = min(seen["taught"], x["taught"])
+            seen["broken"] |= set(x.get("broken") or [])
+    return sorted(rules.values(), key=lambda x: x["taught"])
+
+
+def print_rules(reviews):
+    rules = rules_so_far(reviews)
+    print(f"rules taught so far: {len(rules)}")
+    for x in rules:
+        broken = f"broken again {', '.join(sorted(x['broken']))}" if x["broken"] else "held"
+        print(f"  {x['taught']} {x['rule']!r}: {broken}")
+
+
 def page_text(doc):
     """The page's `text`, wherever the saved document nests it."""
     if isinstance(doc, dict):
@@ -318,6 +340,14 @@ def main():
                 sys.exit(f"suggestion {sug['text']!r} needs the leak it fixes")
             if sug.get("metric") not in (None, *METRICS):
                 sys.exit(f"suggestion metric must be one of {', '.join(METRICS)} or null, got {sug['metric']!r}")
+            if sug.get("fix_in") not in FIX_IN:
+                sys.exit(f"suggestion {sug['text']!r} needs fix_in, one of {', '.join(FIX_IN)}")
+        rules = review.get("rules") or []
+        for rule in rules:
+            if not (rule.get("rule") or "").strip() or not DAY.match(str(rule.get("taught"))):
+                sys.exit(f"rule {rule!r} needs its rule and the day it was taught, YYYY-MM-DD")
+            if not all(DAY.match(str(d)) for d in rule.get("broken") or []):
+                sys.exit(f"rule {rule['rule']!r}: broken must list days, YYYY-MM-DD")
         if args.last_week:
             start, end = extract.last_week()
             window_records = [r for r in records if start <= (extract.parse_ts(r["ts"]) or end) < end]
@@ -344,8 +374,12 @@ def main():
             # The suggestions and what is better since tracking started, as this review saw
             # them: the dashboard shows the latest review's to whoever it is shared with.
             "suggestions": [{"text": s["text"].strip(), "fixes": s["fixes"].strip(),
-                             "cost": (s.get("cost") or "").strip(), "metric": s.get("metric")}
+                             "cost": (s.get("cost") or "").strip(), "metric": s.get("metric"),
+                             "fix_in": s["fix_in"]}
                             for s in suggestions],
+            # Standing rules taught in the window, and older ones the agent broke again in it.
+            "rules": [{"rule": r["rule"].strip(), "taught": r["taught"], "broken": sorted(r.get("broken") or [])}
+                      for r in rules],
             "progress": ({"then": window(then), "now": window(now), "rows": [rounded(r) for r in rows]}
                          if rows else None),
         }
@@ -403,10 +437,11 @@ def main():
             print(f"change: {'hold' if status['hold'] else 'rotate'} ({status['why']})")
     else:
         print("change: new (no earlier review)")
+    print_rules(reviews)
     if args.review:
         kept = f"held since {row['since']}" if holding else "new"
         print(f"review {row['date']}: {kept}, tracks {row['metric']}, then {show(row['metric'], row['then'])}; "
-              f"{len(row['suggestions'])} suggestions")
+              f"{len(row['suggestions'])} suggestions, {len(row['rules'])} rules")
     print(f"reviews: {len(reviews)}")
     if not stored_page:
         print(f"page: write (new, v{shipped_v})")

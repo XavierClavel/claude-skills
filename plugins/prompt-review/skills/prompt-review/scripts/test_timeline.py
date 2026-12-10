@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Regression cases for the week merge and the progress tests. Run after touching merge_weeks,
-transcript_horizon, progress, followup, standing or last_week.
+transcript_horizon, progress, followup, standing, last_week or rules_so_far.
 
 The stored weeks are the only record of anything older than the transcripts, so every case
 here is a way history could be lost or degraded.
@@ -94,6 +94,23 @@ HELD = [
 ]
 
 
+NO_AMEND = "Never amend on backend-picta-api"
+# (name, reviews, (taught, broken again) wanted for NO_AMEND)
+RULES = [
+    ("a rule broken again keeps the day it was first taught",
+     [{"rules": [{"rule": NO_AMEND, "taught": "2026-11-18", "broken": []}]},
+      {"rules": [{"rule": NO_AMEND.lower(), "taught": "2026-11-30", "broken": ["2026-11-30"]}]}],
+     ("2026-11-18", ["2026-11-30"])),
+    ("each review adds the days it saw the rule broken",
+     [{"rules": [{"rule": NO_AMEND, "taught": "2026-11-18", "broken": ["2026-11-30"]}]},
+      {"rules": [{"rule": NO_AMEND, "taught": "2026-11-18", "broken": ["2026-12-09"]}]}],
+     ("2026-11-18", ["2026-11-30", "2026-12-09"])),
+    ("a review without rules leaves them as they were",
+     [{"rules": [{"rule": NO_AMEND, "taught": "2026-11-18", "broken": []}]}, {}],
+     ("2026-11-18", [])),
+]
+
+
 def utc(*a, tz=timezone.utc):
     return datetime(*a, tzinfo=tz)
 
@@ -146,7 +163,13 @@ def main():
         if got != want:
             bad += 1
             print(f"FAIL want={want} got={got}: {name}")
-    total = len(CASES) + len(PROGRESS) + len(FOLLOWUP) + len(STANDING) + len(HELD) + len(LAST_WEEK)
+    for name, reviews, want in RULES:
+        rule = next(x for x in timeline.rules_so_far(reviews) if x["rule"].lower() == NO_AMEND.lower())
+        got = (rule["taught"], sorted(rule["broken"]))
+        if got != want:
+            bad += 1
+            print(f"FAIL want={want} got={got}: {name}")
+    total = len(CASES) + len(PROGRESS) + len(FOLLOWUP) + len(STANDING) + len(HELD) + len(LAST_WEEK) + len(RULES)
     print(f"{total - bad}/{total} passed")
     return 1 if bad else 0
 
